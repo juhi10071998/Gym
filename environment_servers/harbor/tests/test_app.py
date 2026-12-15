@@ -670,6 +670,20 @@ class TestEpisode:
         # A separate verifier in a different image keeps that image's own default user.
         assert server._sandbox_spec(task, None, image="org/verifier:1", role="verifier").user is None
 
+    async def test_agent_timeout_override_replaces_the_task_agent_time_limit(self, tmp_path, monkeypatch):
+        server, task, _, _ = make_server(tmp_path, monkeypatch, agent_timeout_override_sec=14400)
+
+        response = await run_episode(server, task)
+
+        assert response.failure is None, response.failure
+        # The harness gets the override, not the task's own 300 s.
+        assert server.server_client.seed_bodies()[0]["agent_timeout_sec"] == 14400.0
+        # The episode budget grows by the same amount.
+        loaded = load_task(task.path)
+        with_override = server._post_seed_budget_s(loaded)
+        server.config.agent_timeout_override_sec = None
+        assert with_override - server._post_seed_budget_s(loaded) == pytest.approx(14400 - 300)
+
 
 class TestDefaultUser:
     async def test_numeric_agent_user_without_an_overlay_is_resolved_by_name(self, tmp_path, monkeypatch, caplog):
@@ -4358,6 +4372,7 @@ def test_server_config_holds_only_deployment_settings():
         "artifacts_dir",
         "secrets",
         "enforce_task_timeouts",
+        "agent_timeout_override_sec",
         "harness_setup_allowance_s",
         "step_setup_timeout_s",
         "image_pull_retries",

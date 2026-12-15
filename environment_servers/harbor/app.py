@@ -395,6 +395,9 @@ class HarborEnvironmentServerConfig(BaseEnvironmentServerConfig):
     # retries included, is not charged
     # against it; the sandbox lifetime covers both. Off ignores task timeouts.
     enforce_task_timeouts: bool = True
+    # When set, every task's agent time limit (`[agent].timeout_sec`, and each step's) is this many seconds instead of
+    # its own, for comparison with a harness that gives every task one agent budget. The episode budget follows it.
+    agent_timeout_override_sec: float | None = Field(default=None, gt=0)
     # Seconds a harness may spend setting itself up in the sandbox before the task's `[agent].timeout_sec` starts.
     harness_setup_allowance_s: float = Field(default=300, ge=0)
     # Seconds a step's `workdir/setup.sh` may run before the step fails (Harbor bounds it by nothing but the trial's
@@ -760,6 +763,10 @@ class HarborEnvironmentServer(
             budget += task.config.environment.build_timeout_sec
         return budget
 
+    def _agent_timeout_s(self, declared: float) -> float:
+        """The agent time limit an episode gets: `agent_timeout_override_sec` when set, else the task's own."""
+        return self.config.agent_timeout_override_sec or declared
+
     def _post_seed_budget_s(self, task: HarborTask) -> float:
         """What an episode may take once its sandbox is ready: the per-task deadline.
 
@@ -781,7 +788,7 @@ class HarborEnvironmentServer(
                 self.config.harness_setup_allowance_s
                 + self._step_setup_budget_s(task, turn)
                 + self._step_healthcheck_budget_s(turn)
-                + task.config.step_agent_timeout_sec(turn.config)
+                + self._agent_timeout_s(task.config.step_agent_timeout_sec(turn.config))
                 + hooks
                 + sum(hook.timeout_sec + COLLECT_HOOK_GRACE_S for hook in turn.config.verifier.collect)
                 + task.config.step_verifier_timeout_sec(turn.config)
@@ -796,7 +803,7 @@ class HarborEnvironmentServer(
             return budget
         budget = (
             self.config.harness_setup_allowance_s
-            + task.config.agent.timeout_sec
+            + self._agent_timeout_s(task.config.agent.timeout_sec)
             + hooks
             + task.config.verifier.timeout_sec
             + self.config.verifier_grace_s
@@ -957,7 +964,7 @@ class HarborEnvironmentServer(
                     cleanup,
                     session.task,
                     progress,
-                    agent_timeout_sec=session.task.config.agent.timeout_sec,
+                    agent_timeout_sec=self._agent_timeout_s(session.task.config.agent.timeout_sec),
                 )
                 progress.stage = "verification"
                 try:
@@ -1594,7 +1601,7 @@ class HarborEnvironmentServer(
                         cleanup,
                         task,
                         progress,
-                        agent_timeout_sec=task.config.step_agent_timeout_sec(turn.config),
+                        agent_timeout_sec=self._agent_timeout_s(task.config.step_agent_timeout_sec(turn.config)),
                         continuation=True,
                     )
                 response = await self._activate_agent_session(
@@ -1624,7 +1631,7 @@ class HarborEnvironmentServer(
                     cleanup,
                     task,
                     progress,
-                    agent_timeout_sec=task.config.step_agent_timeout_sec(turn.config),
+                    agent_timeout_sec=self._agent_timeout_s(task.config.step_agent_timeout_sec(turn.config)),
                 )
             progress.stage = "verification"
             try:
