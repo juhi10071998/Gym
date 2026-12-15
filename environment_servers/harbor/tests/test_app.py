@@ -678,6 +678,8 @@ class TestEpisode:
         assert response.failure is None, response.failure
         # The harness gets the override, not the task's own 300 s.
         assert server.server_client.seed_bodies()[0]["agent_timeout_sec"] == 14400.0
+        # Every activation carries it too: the harness reads its budget from the request's metadata.
+        assert self._turn_bodies(server)[0]["metadata"]["agent_timeout_sec"] == "14400.0"
         # The episode budget grows by the same amount.
         loaded = load_task(task.path)
         with_override = server._post_seed_budget_s(loaded)

@@ -93,6 +93,7 @@ from environment_servers.harbor.verifier import (
 from nemo_gym import RESULTS_DIR
 from nemo_gym.agents import (
     AGENT_ACTIVATION_HEADER,
+    AGENT_TIMEOUT_METADATA_KEY,
     AgentCloseSessionRequest,
     AgentCloseSessionResponse,
     AgentContinuationRequirements,
@@ -1348,6 +1349,11 @@ class HarborEnvironmentServer(
                     failure_reason=f"The request's sampling values cannot be carried on model calls: {error}",
                     terminal=True,
                 ) from error
+        if self.config.agent_timeout_override_sec:
+            # The row carries the task's own limit in its metadata; the harness reads it on every activation.
+            responses_create_params = _with_agent_timeout(
+                responses_create_params, self.config.agent_timeout_override_sec
+            )
         headers = {AGENT_ACTIVATION_HEADER: str(activation)} if activation is not None else None
         try:
             agent_http_response = await self.server_client.post(
@@ -2277,6 +2283,15 @@ def _split_request_sampling(responses_create_params: Any) -> tuple[Any, ModelCal
         # Unset, not null: the request is serialized with only the fields the row set.
         stripped.model_fields_set.difference_update(found)
     return stripped, sampling
+
+
+def _with_agent_timeout(responses_create_params: Any, seconds: float) -> Any:
+    """The turn's request with ``seconds`` as the agent's time budget in its ``metadata``."""
+    if isinstance(responses_create_params, dict):
+        metadata = {**(responses_create_params.get("metadata") or {}), AGENT_TIMEOUT_METADATA_KEY: str(seconds)}
+        return {**responses_create_params, "metadata": metadata}
+    metadata = {**(getattr(responses_create_params, "metadata", None) or {}), AGENT_TIMEOUT_METADATA_KEY: str(seconds)}
+    return responses_create_params.model_copy(update={"metadata": metadata})
 
 
 def _harness_params(responses_create_params: Any) -> Any:
